@@ -2,7 +2,9 @@
 
 A high-quality, parametric volumetric fire rendering library for Three.js using volumetric free-form deformation.
 
-[**🔥 Launch Live Demo** (examples/index.html)](examples/index.html)
+[**Launch Live Demo** ](https://housz.github.io/ThreeVolumetricFire/examples/index.html)
+
+![demo](misc/demo.png)
 
 ## Usage
 
