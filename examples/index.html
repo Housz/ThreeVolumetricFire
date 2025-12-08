@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Volumetric Fire - Library Example</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #111; font-family: monospace; color: white; }
+        #info { position: absolute; top: 10px; width: 100%; text-align: center; pointer-events: none; text-shadow: 1px 1px 2px black; }
+        #overlay {
+            position: absolute; bottom: 20px; left: 20px;
+            background: rgba(0,0,0,0.7); padding: 15px; border-radius: 4px;
+            pointer-events: none; border: 1px solid #444;
+        }
+        .key { color: #ffeb3b; font-weight: bold; border: 1px solid #555; padding: 0 4px; background: #333; border-radius: 3px; }
+        a { color: #0088ff; }
+    </style>
+</head>
+<body>
+    <div id="info">
+        <h3>ThreeVolumetricFire Example</h3>
+        Use GUI or Shortcuts to Edit Shape
+    </div>
+    <div id="overlay">
+        <div><span class="key">Click</span> Select Control Point</div>
+        <div><span class="key">W</span> Translate</div>
+        <div><span class="key">E</span> Rotate</div>
+        <div><span class="key">R</span> Scale (Width/Depth)</div>
+        <div><span class="key">+</span> Add Point</div>
+        <div><span class="key">-</span> Remove Point</div>
+        <div><span class="key">Space</span> Toggle Lattice</div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.150.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.150.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { TransformControls } from 'three/addons/controls/TransformControls.js';
+        import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+        
+        // 引入我们的核心库 (假设文件位于 ../src/)
+        import { VolumetricFire } from '../src/ThreeVolumetricFire.js';
+
+        // --- 1. Scene Setup ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x222222);
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 3, 8);
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.target.set(0, 2, 0);
+
+        scene.add(new THREE.GridHelper(10, 10));
+        scene.add(new THREE.AxesHelper(2));
+        
+        // --- 2. Fire Setup ---
+        
+        const loader = new THREE.TextureLoader();
+        // 请确保 assets 目录下有这两张图
+        const texNoise = loader.load('./assets/nzw.png');
+        const texProfile = loader.load('./assets/firetex.png');
+        
+        [texNoise, texProfile].forEach(t => {
+            t.wrapS = t.wrapT = THREE.RepeatWrapping;
+            t.minFilter = t.magFilter = THREE.LinearFilter;
+        });
+        texProfile.wrapS = texProfile.wrapT = THREE.ClampToEdgeWrapping;
+
+        const fire = new VolumetricFire({
+            camera: camera,
+            textureNoise: texNoise,
+            textureProfile: texProfile,
+            debug: true, // 开启线框显示
+            sliceSpacing: 0.1 // 高质量切片
+        });
+        scene.add(fire);
+
+        // --- 3. Editor Logic (Control Points) ---
+        
+        // 初始控制点数据
+        const pointsData = [
+            { pos: new THREE.Vector3(0, 0, 0),   scale: new THREE.Vector3(1.2, 1, 1.2), rot: new THREE.Quaternion() },
+            { pos: new THREE.Vector3(0, 1.5, 0), scale: new THREE.Vector3(1.0, 1, 1.0), rot: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.5, 0)) },
+            { pos: new THREE.Vector3(0, 3.0, 0), scale: new THREE.Vector3(0.8, 1, 0.8), rot: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -0.5, 0)) },
+            { pos: new THREE.Vector3(0, 4.5, 0), scale: new THREE.Vector3(0.1, 1, 0.1), rot: new THREE.Quaternion() }
+        ];
+
+        const controlMeshes = [];
+        const boxGeo = new THREE.BoxGeometry(0.3, 0.3, 0.3);
+        const boxMat = new THREE.MeshBasicMaterial({ color: 0xffaa00, wireframe: true, depthTest: false, transparent: true });
+        
+        function syncFire() {
+            // 将 Mesh 的状态同步给 Fire 核心库
+            const data = controlMeshes.map(m => ({
+                pos: m.position,
+                scale: m.scale,
+                rot: m.quaternion
+            }));
+            fire.setControlPoints(data);
+        }
+
+        function createControlMesh(data) {
+            const m = new THREE.Mesh(boxGeo, boxMat.clone());
+            m.position.copy(data.pos);
+            m.scale.copy(data.scale);
+            m.quaternion.copy(data.rot);
+            m.scale.y = 1; // 锁定 Y 轴缩放
+            m.renderOrder = 999; // 保证始终可见
+            scene.add(m);
+            controlMeshes.push(m);
+            return m;
+        }
+
+        // 初始化
+        pointsData.forEach(createControlMesh);
+        syncFire();
+
+        // --- 4. Interaction (TransformControls) ---
+        
+        const tControl = new TransformControls(camera, renderer.domElement);
+        tControl.addEventListener('dragging-changed', e => controls.enabled = !e.value);
+        tControl.addEventListener('change', () => {
+            if(tControl.object) {
+                tControl.object.scale.y = 1; // 强制锁定高度
+                syncFire();
+            }
+        });
+        scene.add(tControl);
+
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+
+        // 点击选择
+        window.addEventListener('pointerdown', e => {
+            if(e.button !== 0) return; // 只响应左键
+            // 简单的防抖，如果是在操作 Gizmo 就不触发选择
+            if(!controls.enabled) return;
+
+            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(controlMeshes);
+            if(intersects.length) {
+                const selected = intersects[0].object;
+                tControl.attach(selected);
+                highlight(selected);
+            } else {
+                tControl.detach();
+                highlight(null);
+            }
+        });
+
+        function highlight(obj) {
+            controlMeshes.forEach(m => m.material.color.setHex(0xffaa00));
+            if(obj) obj.material.color.setHex(0xffff00);
+        }
+
+        // 键盘快捷键
+        window.addEventListener('keydown', e => {
+            switch(e.key.toLowerCase()) {
+                case 'w': setMode('translate'); break;
+                case 'e': setMode('rotate'); break;
+                case 'r': setMode('scale'); break;
+                case '+': case '=': addPoint(); break;
+                case '-': case '_': removePoint(); break;
+                case ' ': 
+                    params.showLattice = !params.showLattice;
+                    fire.visible = params.showLattice; // 也可以控制 wireframe 的 visible
+                    if(fire.children[0]) fire.children[0].visible = params.showLattice;
+                    break;
+            }
+        });
+
+        // 核心编辑功能
+        function setMode(mode) {
+            tControl.setMode(mode);
+            params.mode = mode; // 同步 GUI
+        }
+
+        function addPoint() {
+            if(!tControl.object) return;
+            const current = tControl.object;
+            const idx = controlMeshes.indexOf(current);
+            if(idx === -1) return;
+            
+            // 计算新点位置（插值）
+            const next = controlMeshes[Math.min(idx+1, controlMeshes.length-1)];
+            const isLast = idx === controlMeshes.length - 1;
+
+            const m = createControlMesh({
+                pos: current.position.clone().lerp(next.position, 0.5).add(new THREE.Vector3(0, isLast ? 1.0 : 0, 0)),
+                scale: current.scale.clone().lerp(next.scale, 0.5),
+                rot: current.quaternion.clone().slerp(next.quaternion, 0.5)
+            });
+            
+            // 插入数组
+            controlMeshes.splice(controlMeshes.length-1, 1); // 移除 createControlMesh push 到末尾的那个
+            controlMeshes.splice(idx+1, 0, m); // 插入到正确位置
+            
+            tControl.attach(m);
+            highlight(m);
+            syncFire();
+        }
+
+        function removePoint() {
+            if(!tControl.object || controlMeshes.length <= 2) return;
+            const idx = controlMeshes.indexOf(tControl.object);
+            scene.remove(tControl.object);
+            controlMeshes.splice(idx, 1);
+            tControl.detach();
+            highlight(null);
+            syncFire();
+        }
+
+        // --- 5. GUI Integration ---
+        
+        const gui = new GUI({ title: 'Fire Settings' });
+        
+        // 材质参数
+        const matFolder = gui.addFolder('Material');
+        const u = fire.material.uniforms;
+        matFolder.add(u.magnitude, 'value', 0, 3).name('Magnitude');
+        matFolder.add(u.lacunarity, 'value', 1, 5).name('Lacunarity');
+        matFolder.add(u.gain, 'value', 0, 1).name('Gain');
+        matFolder.add(u.noiseScale.value, 'w', 0, 2).name('Speed');
+
+        // 交互参数
+        const editFolder = gui.addFolder('Interaction');
+        const params = {
+            mode: 'translate',
+            addPoint: addPoint,
+            removePoint: removePoint,
+            showLattice: true,
+            showControls: true
+        };
+
+        editFolder.add(params, 'mode', ['translate', 'rotate', 'scale'])
+            .name('Mode (W/E/R)')
+            .listen() // 监听变化以同步键盘快捷键
+            .onChange(v => tControl.setMode(v));
+
+        editFolder.add(params, 'addPoint').name('Add Point (+)');
+        editFolder.add(params, 'removePoint').name('Remove Point (-)');
+        
+        editFolder.add(params, 'showLattice').name('Show Lattice').onChange(v => {
+            if(fire.children.length > 0) fire.children[0].visible = v; // 假设 wireframe 是第一个子对象
+        });
+        
+        editFolder.add(params, 'showControls').name('Show Controls').onChange(v => {
+            controlMeshes.forEach(m => m.visible = v);
+            tControl.visible = v;
+            tControl.enabled = v;
+        });
+
+        // 监听 Gizmo 模式变化回传给 GUI
+        tControl.addEventListener('mode-changed', (e) => {
+            params.mode = e.value;
+        });
+
+        // --- 6. Loop ---
+        
+        const clock = new THREE.Clock();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth/window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const elapsed = clock.getElapsedTime();
+            fire.update(elapsed);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        animate();
+
+    </script>
+</body>
+</html>
